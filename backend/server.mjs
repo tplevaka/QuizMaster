@@ -136,6 +136,9 @@ export async function createApp({ remote, database = ':memory:', secure = false 
   });
 
   await installQuizzes(app, db, currentUser);
+  app.get('/api/docs', (_req, res) => {
+    res.sendFile(fileURLToPath(new URL('../frontend/api-docs.html', import.meta.url)));
+  });
   app.use(express.static(fileURLToPath(new URL('../frontend/', import.meta.url))));
 
   app.use((err, _req, res, _next) => {

@@ -16,6 +16,9 @@ test('registration, duplicate email, login, session rotation and logout', async 
   });
   const me = cookie => fetch(base + '/auth/me', { headers: cookie ? { Cookie: cookie } : {} });
   assert.equal((await fetch(base + '/health')).status, 200);
+  const docs = await fetch(base + '/docs');
+  assert.equal(docs.status, 200);
+  assert.match(await docs.text(), /QuizMaster API/);
   const home=await fetch(base.replace(/\/api$/,'/') ).then(res=>res.text());
   assert.match(home,/QuizMaster/);
   assert.match(home,/Іван Ралітний/);
