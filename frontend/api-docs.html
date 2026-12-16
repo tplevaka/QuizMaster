@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QuizMaster API</title>
+  <style>
+    body { font: 1rem/1.6 system-ui, sans-serif; margin: 2rem auto; max-width: 58rem; padding: 0 1rem; }
+    th, td { padding: .6rem; border-bottom: 1px solid #bbb; text-align: left; vertical-align: top; }
+    code { overflow-wrap: anywhere; }
+    .table { overflow-x: auto; }
+  </style>
+</head>
+<body>
+  <a href="/">QuizMaster</a>
+  <h1>QuizMaster API</h1>
+  <p>Усі маршрути мають префікс <code>/api</code>. Для тіла запиту використовуйте JSON та <code>Content-Type: application/json</code>.</p>
+  <p>Реєстрація і вхід встановлюють HttpOnly cookie <code>quiz_session</code>. Браузер надсилає її автоматично. Вихід видаляє сесію. На хостингу потрібен HTTPS.</p>
+  <div class="table">
+    <table>
+      <thead><tr><th>Метод і шлях</th><th>Доступ</th><th>Запит і результат</th></tr></thead>
+      <tbody>
+        <tr><td><code>GET /health</code></td><td>Усі</td><td>Стан HTTP-сервера і підключення до бази.</td></tr>
+        <tr><td><code>POST /auth/register</code></td><td>Усі</td><td><code>name, email, password</code>. Створює користувача і сесію.</td></tr>
+        <tr><td><code>POST /auth/login</code></td><td>Усі</td><td><code>email, password</code>. Створює сесію.</td></tr>
+        <tr><td><code>POST /auth/logout</code></td><td>Усі</td><td>Завершує поточну сесію. Надішліть порожній JSON-об’єкт.</td></tr>
+        <tr><td><code>GET /auth/me</code></td><td>Сесія</td><td>Ідентифікатор, ім’я, email та аватар.</td></tr>
+        <tr><td><code>PATCH /auth/me</code></td><td>Сесія</td><td><code>name</code> і необов’язкова HTTPS-адреса <code>avatar</code>.</td></tr>
+        <tr><td><code>GET /quizzes</code></td><td>Усі</td><td>Пошук <code>q</code>, аудиторія <code>ageGroup</code>, список <code>categories</code> через кому, мінімальний рейтинг <code>rate</code>. З <code>page</code> повертає до восьми елементів, загальну кількість та ознаку наступної сторінки.</td></tr>
+        <tr><td><code>GET /quizzes/:id</code></td><td>Усі</td><td>Питання і варіанти відповідей, відгуки та статистика. Правильні відповіді приховано.</td></tr>
+        <tr><td><code>POST /quizzes</code></td><td>Сесія</td><td><code>theme, ageGroup, category, questions</code>. Питання має <code>text, answers, correct</code>. <code>correct</code> — індекс, починаючи з нуля.</td></tr>
+        <tr><td><code>GET /quizzes/:id/edit</code></td><td>Автор</td><td>Дані тесту для редагування, включно з правильними відповідями.</td></tr>
+        <tr><td><code>PATCH /quizzes/:id</code></td><td>Автор</td><td>Замінює поля і питання. Формат такий самий, як при створенні.</td></tr>
+        <tr><td><code>DELETE /quizzes/:id</code></td><td>Автор</td><td>Архівує тест і прибирає його з каталогу. Історія зберігається.</td></tr>
+        <tr><td><code>PUT /quizzes/:id/favorite</code></td><td>Сесія</td><td><code>favorite</code> має бути <code>true</code> або <code>false</code>.</td></tr>
+        <tr><td><code>POST /quizzes/:id/attempts</code></td><td>Сесія</td><td><code>choices</code> — масив індексів. Сервер рахує й записує <code>score</code> і <code>total</code>.</td></tr>
+        <tr><td><code>POST /quizzes/:id/reviews</code></td><td>Після проходження</td><td><code>rate</code> від 0 до 5 і <code>comment</code>. Повторна відправка оновлює відгук.</td></tr>
+        <tr><td><code>GET /me/quizzes</code>, <code>GET /me/favorites</code>, <code>GET /me/attempts</code></td><td>Сесія</td><td>Власні тести, обране або історія проходжень.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p><code>400</code> — некоректні дані, <code>401</code> — потрібен вхід, <code>403</code> — дія недоступна, <code>404</code> — тест недоступний, <code>409</code> — email зайнятий, <code>415</code> — потрібен JSON.</p>
+</body>
+</html>

@@ -1,6 +1,6 @@
 import express from 'express';
 import { installQuizzes } from './quizzes.mjs';
-import { DatabaseSync } from 'node:sqlite';
+import { connectDatabase } from './database.mjs';
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -10,9 +10,9 @@ const ttl = 7 * 24 * 60 * 60 * 1000;
 const fingerprint = token => createHash('sha256').update(token).digest('hex');
 const publicUser = ({ id, name, email, avatar }) => ({ id, name, email, avatar: avatar ?? null });
 
-export function createApp({ database = ':memory:', secure = false } = {}) {
-  const db = new DatabaseSync(database);
-  db.exec(`
+export async function createApp({ remote, database = ':memory:', secure = false } = {}) {
+  const db = await connectDatabase(database, remote);
+  await db.exec(`
     PRAGMA foreign_keys = ON;
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE,
@@ -24,8 +24,8 @@ export function createApp({ database = ':memory:', secure = false } = {}) {
     );
     CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
   `);
-  if (!db.prepare('PRAGMA table_info(users)').all().some(column => column.name === 'avatar')) {
-    db.exec('ALTER TABLE users ADD COLUMN avatar TEXT');
+  if (!(await db.all('PRAGMA table_info(users)')).some(column => column.name === 'avatar')) {
+    await db.exec('ALTER TABLE users ADD COLUMN avatar TEXT');
   }
   const app = express();
   app.disable('x-powered-by');
@@ -38,20 +38,20 @@ export function createApp({ database = ':memory:', secure = false } = {}) {
     next();
   });
   const cookieOptions = { httpOnly: true, sameSite: 'lax', secure, path: '/' };
-  const byEmail = db.prepare('SELECT * FROM users WHERE email = ?');
-  const removeSession = db.prepare('DELETE FROM sessions WHERE token_hash = ?');
+  const byEmail = email => db.get('SELECT * FROM users WHERE email = ?', email);
+  const removeSession = tokenHash => db.run('DELETE FROM sessions WHERE token_hash = ?', tokenHash);
 
   function tokenFor(req) {
     const match = /(?:^|;\s*)quiz_session=([A-Za-z0-9_-]{43})(?:;|$)/.exec(req.headers.cookie ?? '');
     return match?.[1];
   }
 
-  function openSession(req, res, user) {
+  async function openSession(req, res, user) {
     const previous = tokenFor(req);
     const token = randomBytes(32).toString('base64url');
-    db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now());
-    if (previous) removeSession.run(fingerprint(previous));
-    db.prepare('INSERT INTO sessions VALUES (?, ?, ?)').run(fingerprint(token), user.id, Date.now() + ttl);
+    await db.run('DELETE FROM sessions WHERE expires_at <= ?', Date.now());
+    if (previous) await removeSession(fingerprint(previous));
+    await db.run('INSERT INTO sessions VALUES (?, ?, ?)', fingerprint(token), user.id, Date.now() + ttl);
     res.cookie('quiz_session', token, { ...cookieOptions, maxAge: ttl });
   }
 
@@ -63,8 +63,8 @@ export function createApp({ database = ':memory:', secure = false } = {}) {
     return { email, password };
   }
 
-  app.get('/api/health', (_req, res) => {
-    db.prepare('SELECT 1').get();
+  app.get('/api/health', async (_req, res) => {
+    await db.get('SELECT 1');
     return res.json({ status: 'ok' });
   });
 
@@ -74,41 +74,42 @@ export function createApp({ database = ':memory:', secure = false } = {}) {
     if (!account || !name || name.length > 32) return res.status(400).json({ message: 'Invalid registration data' });
     const salt = randomBytes(16).toString('hex');
     const hash = await derive(account.password, salt, 64);
-    const insert = db.prepare('INSERT INTO users (name,email,salt,password_hash) VALUES (?,?,?,?) ON CONFLICT(email) DO NOTHING');
-    if (!insert.run(name, account.email, salt, hash.toString('hex')).changes) {
+    const insert = await db.run('INSERT INTO users (name,email,salt,password_hash) VALUES (?,?,?,?) ON CONFLICT(email) DO NOTHING', name, account.email, salt, hash.toString('hex'));
+    if (!insert.changes) {
       return res.status(409).json({ message: 'Email already registered' });
     }
-    const user = byEmail.get(account.email);
-    openSession(req, res, user);
+    const user = await byEmail(account.email);
+    await openSession(req, res, user);
     return res.status(201).json(publicUser(user));
   });
 
   app.post('/api/auth/login', async (req, res) => {
     const account = credentials(req.body);
     if (!account) return res.status(400).json({ message: 'Invalid login data' });
-    const user = byEmail.get(account.email);
+    const user = await byEmail(account.email);
     const hash = await derive(account.password, user?.salt ?? 'invalid-account', 64);
     const expected = user ? Buffer.from(user.password_hash, 'hex') : Buffer.alloc(64);
     if (!timingSafeEqual(hash, expected) || !user) return res.status(401).json({ message: 'Invalid email or password' });
-    openSession(req, res, user);
+    await openSession(req, res, user);
     return res.json(publicUser(user));
   });
 
-  function currentUser(req) {
+  async function currentUser(req) {
     const token = tokenFor(req);
-    return token && db.prepare(
+    return token && db.get(
       'SELECT u.id,u.name,u.email,u.avatar FROM sessions AS s JOIN users AS u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?',
-    ).get(fingerprint(token), Date.now());
+      fingerprint(token), Date.now(),
+    );
   }
 
-  app.get('/api/auth/me', (req, res) => {
-    const user = currentUser(req);
+  app.get('/api/auth/me', async (req, res) => {
+    const user = await currentUser(req);
     if (!user) return res.status(401).json({ message: 'Sign in required' });
     return res.json(publicUser(user));
   });
 
-  app.patch('/api/auth/me', (req, res) => {
-    const user = currentUser(req);
+  app.patch('/api/auth/me', async (req, res) => {
+    const user = await currentUser(req);
     if (!user) return res.status(401).json({ message: 'Sign in required' });
     const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
     const avatar = typeof req.body?.avatar === 'string' ? req.body.avatar.trim() : '';
@@ -123,18 +124,21 @@ export function createApp({ database = ':memory:', secure = false } = {}) {
         return res.status(400).json({ message: 'Avatar must be a valid HTTPS URL' });
       }
     }
-    db.prepare('UPDATE users SET name=?, avatar=? WHERE id=?').run(name, avatar || null, user.id);
+    await db.run('UPDATE users SET name=?, avatar=? WHERE id=?', name, avatar || null, user.id);
     return res.json(publicUser({ ...user, name, avatar:avatar || null }));
   });
 
-  app.post('/api/auth/logout', (req, res) => {
+  app.post('/api/auth/logout', async (req, res) => {
     const token = tokenFor(req);
-    if (token) removeSession.run(fingerprint(token));
+    if (token) await removeSession(fingerprint(token));
     res.clearCookie('quiz_session', cookieOptions);
     return res.sendStatus(204);
   });
 
-  installQuizzes(app, db, currentUser);
+  await installQuizzes(app, db, currentUser);
+  app.get('/api/docs', (_req, res) => {
+    res.sendFile(fileURLToPath(new URL('../frontend/api-docs.html', import.meta.url)));
+  });
   app.use(express.static(fileURLToPath(new URL('../frontend/', import.meta.url))));
 
   app.use((err, _req, res, _next) => {
@@ -145,7 +149,10 @@ export function createApp({ database = ':memory:', secure = false } = {}) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { app } = createApp({
+  const { app } = await createApp({
+    remote: process.env.TURSO_DATABASE_URL && {
+      url: process.env.TURSO_DATABASE_URL, authToken: process.env.TURSO_AUTH_TOKEN,
+    },
     database: process.env.QUIZ_DATABASE ?? 'quizmaster.sqlite',
     secure: process.env.NODE_ENV === 'production',
   });
