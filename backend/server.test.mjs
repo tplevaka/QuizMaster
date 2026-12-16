@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { createApp } from './server.mjs';
 
 test('registration, duplicate email, login, session rotation and logout', async t => {
-  const { app, close } = createApp();
+  const { app, close } = await createApp();
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(async () => { await new Promise(resolve => server.close(resolve)); close(); });
